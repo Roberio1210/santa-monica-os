@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleBookingInbound, runBookingClock, type BookingDeps } from "./flow";
 import { createMemoryBookingStore } from "./memoryStore";
-import { classifyReply, parseBookingRequest, parseTimeChoice } from "./parse";
+import { readFileSync } from "node:fs";
+import { classifyReply, parseBookingRequest, parseTimeChoice, wantsToBook } from "./parse";
 import { buildConfirmationPdf } from "./pdf";
 import { checkPrice } from "./pricing";
-import { autoConfirmAt, freeSlots, slotInstant, slotProblem, slotsFor } from "./rules";
+import { autoConfirmAt, CLOSED_DATES, freeSlots, slotInstant, slotProblem, slotsFor } from "./rules";
 
 const at = (date: string, time: string) => slotInstant(date, time);
 const PHONE = "+5548999990000";
@@ -179,7 +180,40 @@ describe("conversa", () => {
     now = at("2026-12-28", "18:00");
     expect((await clock()).confirmed).toBe(0);
   });
+  it("quem escreve com as próprias palavras recebe o link da página", async () => {
+    expect((await say("Boa tarde! Gostaria de agendar")).action).toBe("enviou_link");
+    expect(sent[0]).toContain("https://santa-monica-os.vercel.app/agendar");
+    expect(store.all()).toHaveLength(0);
+    expect((await say(request())).action).toBe("perguntou");
+  });
+  it("pedido antigo sem resposta não impede um novo", async () => {
+    await say(request({ hora: "09:00" }));
+    await say("pode ser outro dia?");
+    now = at("2026-12-29", "10:00");
+    expect((await say("quero agendar")).action).toBe("enviou_link");
+    expect(store.all()[0].status).toBe("cancelado");
+  });
   it("conversa comum não é tratada aqui", async () => expect((await say("Oi, tudo bem?")).handled).toBe(false));
+});
+
+describe("intenção de agendar", () => {
+  it.each(["Gostaria de fazer um agendamento", "Boa tarde! Gostaria de agendar", "Lavação Gold é uma higienização interna. Meu carro é um compass preto, gostaria de agendar para amanhã 28/12 às 10:00.", "quero marcar uma lavação", "tem horário amanhã?", "Tem vaga hoje?", "dá pra agendar pra sexta?", "Agendar", "Olá, posso deixar meu carro aí amanhã?"])("sim: %s", (t) => expect(wantsToBook(t)).toBe(true));
+  it.each(["Oi, tudo bem?", "quanto custa o pacote gold?", "quero cancelar meu agendamento", "preciso remarcar o horário", "quais os agendamentos de hoje?", "quero ver os agendamentos de amanhã", "qual o faturamento de hoje?", "que horas vocês fecham?", "já agendei ontem"])("não: %s", (t) => expect(wantsToBook(t)).toBe(false));
+});
+
+describe("página /agendar", () => {
+  const html = readFileSync("public/agendar.html", "utf8");
+  const page = new Function(`${/const LAV=\[[\s\S]*?\n\];/.exec(html)![0]}${/const all=.*/.exec(html)![0]}${/const ADD=\[[\s\S]*?\n\];/.exec(html)![0]}${/const FECHADO=.*/.exec(html)![0]}return {LAV,ADD,FECHADO}`)() as { LAV: [string, string, Array<number | null>][]; ADD: [string, [string, string, Array<number | null> | "c"][]][]; FECHADO: Record<string, string> };
+  it("tem os mesmos preços que o sistema confere", () => {
+    const vehicles = ["Hatch", "SUV / Sedan", "Caminhonete", "Moto"];
+    for (const [, name, price] of [...page.LAV, ...page.ADD.flatMap((g) => g[1])]) {
+      vehicles.forEach((v, i) => {
+        if (price === "c") expect(checkPrice(v, [name], 0), name).toEqual({ total: 0, hasQuoteItems: true });
+        else expect(checkPrice(v, [name], price[i] ?? 0).total, `${name} ${v}`).toBe(price[i]);
+      });
+    }
+  });
+  it("tem os mesmos dias fechados", () => expect(Object.keys(page.FECHADO)).toEqual(Object.keys(CLOSED_DATES)));
 });
 
 describe("PDF", () => {

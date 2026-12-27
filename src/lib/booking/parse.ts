@@ -47,6 +47,17 @@ export function parseBookingRequest(raw: string, now: Date): BookingRequest | nu
   };
 }
 
+const WANTS = /\b(quero|queria|quer|gostaria|gostava|posso|poderia|consigo|conseguiria|preciso|vamos|da para|da pra|tem como|como faco para|como faco pra|bora)\b/;
+const BOOK = /\b(agendar|agendamento|agenda (um|uma|para|pra|meu)|(marcar|reservar|fazer|deixar)\b.{0,25}\b(horario|hora|lavacao|lavagem|carro|vaga|polimento|higienizacao))\b/;
+const ASKS_SLOT = /\btem\b.{0,20}\b(horario|vaga|hora)s?\b/;
+
+/** Pessoa pedindo para agendar com as próprias palavras. Consulta sobre a agenda não conta. */
+export function wantsToBook(raw: string): boolean {
+  const text = raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+  if (/\b(cancel|desmarc|remarc|reagend)/.test(text) || /\bagendamentos\b/.test(text)) return false;
+  return (WANTS.test(text) && BOOK.test(text)) || ASKS_SLOT.test(text) || /^(ola|oi|bom dia|boa tarde|boa noite)?[ ,!.]*(agendar|agendamento|marcar horario)\b/.test(text);
+}
+
 export type ReplyKind = "sim" | "nao" | "neutro" | "outro";
 
 const YES = new Set("sim s ss ok okay okey pode podem confirmo confirma confirmar confirmado confirmada isso certo claro perfeito beleza blz fechado combinado quero positivo 👍 ✅ 👌".split(" "));

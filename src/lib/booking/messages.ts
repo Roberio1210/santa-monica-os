@@ -1,5 +1,6 @@
 import type { Booking } from "./types";
 
+const BOOKING_PAGE_URL = "https://santa-monica-os.vercel.app/agendar";
 const ADDRESS = "Rua Vereador Guido Bott, 211, esquina com a Rua Walter Mussi, Santa Mônica, Florianópolis";
 
 export function longDate(date: string): string {
@@ -17,6 +18,17 @@ export function valueLabel(b: Pick<Booking, "total" | "hasQuoteItems">): string 
 }
 
 const hello = (name: string | null) => (name ? `Olá, ${name}!` : "Olá!");
+
+export function bookingLinkMessage(): string {
+  return [
+    "Olá! Aqui é da Estética Automotiva Santa Mônica. 🚗",
+    "",
+    "Claro! Escolha o serviço, o dia e o horário aqui:",
+    BOOKING_PAGE_URL,
+    "",
+    "No final, toque em enviar e o seu pedido volta pronto nesta conversa.",
+  ].join("\n");
+}
 
 export function askMessage(b: Booking): string {
   const value = valueLabel(b);

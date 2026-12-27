@@ -9,6 +9,10 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  /** Página pública de agendamento: arquivo estático, sem o layout interno do sistema. */
+  async rewrites() {
+    return [{ source: "/agendar", destination: "/agendar.html" }];
+  },
   async headers() {
     return [
       {

@@ -1,6 +1,6 @@
 import { saoPauloDateISO } from "@/lib/utils/timezone";
-import { alreadyConfirmedMessage, askMessage, confirmedMessage, declinedMessage, slotTakenMessage } from "./messages";
-import { classifyReply, parseBookingRequest, parseTimeChoice, type BookingRequest } from "./parse";
+import { alreadyConfirmedMessage, askMessage, bookingLinkMessage, confirmedMessage, declinedMessage, slotTakenMessage } from "./messages";
+import { classifyReply, parseBookingRequest, parseTimeChoice, wantsToBook, type BookingRequest } from "./parse";
 import { checkPrice } from "./pricing";
 import { autoConfirmAt, slotInstant } from "./rules";
 import { MAX_SEND_ATTEMPTS, type BookingStore, type ReserveResult } from "./store";
@@ -138,18 +138,22 @@ export async function handleBookingInbound(deps: BookingDeps, input: BookingInbo
   const request = input.textBody ? parseBookingRequest(input.textBody, deps.now()) : null;
   if (request) return handleRequest(deps, input, request);
 
-  const open = await store.findOpenByPhone(input.phoneE164);
+  let open = await store.findOpenByPhone(input.phoneE164);
+  // Pedido esquecido, com o horário já passado, não prende mais a conversa.
+  if (open && (open.status === "escolhendo_horario" ? open.date < saoPauloDateISO(deps.now()) : slotInstant(open.date, open.time) <= deps.now())) {
+    await store.patch(open.id, { status: "cancelado", autoConfirmAt: null, attention: null }, { status: open.status });
+    open = null;
+  }
   if (!open) {
+    if (input.textBody && wantsToBook(input.textBody)) {
+      const sent = await deps.sendText(input.phoneE164, bookingLinkMessage());
+      return done(sent.success ? "enviou_link" : "link_falhou");
+    }
     if (!input.textBody || !/\b(cancel|desmarc|remarc)/i.test(input.textBody)) return ignored;
     const [next] = await store.findUpcomingConfirmed(input.phoneE164, saoPauloDateISO(deps.now()));
     if (!next) return ignored;
     await store.patch(next.id, { attention: "O cliente quer cancelar ou remarcar. Veja a conversa." });
     return done("equipe_responde");
-  }
-  // Pedido esquecido, com o horário já passado, não prende mais a conversa.
-  if (slotInstant(open.date, open.time) <= deps.now() && open.status === "aguardando_confirmacao") {
-    await store.patch(open.id, { status: "cancelado", autoConfirmAt: null, attention: null });
-    return ignored;
   }
   // A equipe já está cuidando: um "sim" aqui pode ser resposta a outra pergunta, feita por uma pessoa.
   if (open.attention) {
