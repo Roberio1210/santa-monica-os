@@ -5,7 +5,8 @@ import { getBookingDeps } from "@/lib/booking/runtime";
 
 /**
  * Relógio do agendamento: confirma quem não respondeu em 4 horas e refaz envios que falharam.
- * Protegido por `CRON_SECRET`, como `/api/jumppark/sync`. Deve ser chamado a cada 5–10 minutos.
+ * Protegido por `CRON_SECRET`, como `/api/jumppark/sync`. `vercel.json` chama a cada
+ * 15 minutos, das 8h às 20h45 de São Paulo (o plano Hobby não permite intervalo menor).
  */
 export const maxDuration = 60;
 
