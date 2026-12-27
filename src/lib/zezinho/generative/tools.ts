@@ -285,7 +285,7 @@ function buildKnowledgeTools(role: UserRole, actor: Actor | null): ToolSet {
     }),
     commercial_policy: tool({
       description:
-        "Regras reais de negociação da Santa Mônica: limite máximo de desconto financeiro, progressão sugerida, valor mínimo e parcelas para parcelamento no cartão, e quais serviços já têm autorização do gestor para ser oferecidos como cortesia estratégica. SEMPRE consulte esta ferramenta antes de mencionar desconto, parcelamento ou cortesia — nunca use um número de memória.",
+        "Regras reais de negociação da Santa Mônica: limite máximo de desconto financeiro, progressão sugerida, valor mínimo do pedido para oferecer cortesia ou desconto, parcelas no cartão por faixa de valor, e quais serviços já têm autorização do gestor para ser oferecidos como cortesia estratégica. SEMPRE consulte esta ferramenta antes de mencionar desconto, parcelamento ou cortesia — nunca use um número de memória.",
       inputSchema: z.object({}),
       execute: async () => {
         const [policy, complimentary] = await Promise.all([fetchCommercialPolicy(), fetchComplimentaryOptions()]);
@@ -293,8 +293,14 @@ function buildKnowledgeTools(role: UserRole, actor: Actor | null): ToolSet {
           politica_configurada: policy !== null,
           desconto_maximo_percentual: policy?.maxDiscountPercent ?? null,
           progressao_desconto_sugerida: policy?.discountProgressionSteps ?? null,
-          valor_minimo_para_parcelamento: policy?.installmentThresholdAmount ?? null,
-          parcelas_maximas: policy?.maxInstallments ?? null,
+          valor_minimo_para_cortesia_ou_desconto: policy?.minNegotiationAmount ?? null,
+          parcelamento: policy
+            ? {
+                limite_entre_faixas: policy.installmentThresholdAmount,
+                parcelas_ate_o_limite: policy.maxInstallmentsUpToThreshold,
+                parcelas_acima_do_limite: policy.maxInstallments,
+              }
+            : null,
           cortesias_autorizadas: complimentary.length > 0 ? complimentary.map((c) => ({ servico: c.serviceName, contexto: c.context })) : null,
           aviso: "O desconto financeiro é SEMPRE o último recurso, depois de cortesia e parcelamento. Nunca ofereça o percentual máximo de imediato — comece pelo primeiro passo da progressão sugerida.",
         };

@@ -17,7 +17,7 @@ vi.mock("@/lib/services/commercialPolicy", () => ({
 
 describe("commercial_policy — nunca expõe custo/margem, só regra de negociação com o cliente", () => {
   it("política configurada: devolve limite de desconto, progressão, parcelamento e cortesias — nenhum campo de custo/margem", async () => {
-    fetchCommercialPolicyMock.mockResolvedValue({ maxDiscountPercent: 10, discountProgressionSteps: [5, 10], installmentThresholdAmount: 1000, maxInstallments: 4 });
+    fetchCommercialPolicyMock.mockResolvedValue({ maxDiscountPercent: 10, discountProgressionSteps: [5, 10], installmentThresholdAmount: 1000, maxInstallments: 6, maxInstallmentsUpToThreshold: 4, minNegotiationAmount: 500 });
     fetchComplimentaryOptionsMock.mockResolvedValue([{ serviceName: "Cristalização de Vidros", context: "Cortesia estratégica em fechamento relevante." }]);
 
     const { buildZezinhoTools } = await import("@/lib/zezinho/generative/tools");
@@ -27,8 +27,8 @@ describe("commercial_policy — nunca expõe custo/margem, só regra de negocia�
 
     expect(result.desconto_maximo_percentual).toBe(10);
     expect(result.progressao_desconto_sugerida).toEqual([5, 10]);
-    expect(result.valor_minimo_para_parcelamento).toBe(1000);
-    expect(result.parcelas_maximas).toBe(4);
+    expect(result.valor_minimo_para_cortesia_ou_desconto).toBe(500);
+    expect(result.parcelamento).toEqual({ limite_entre_faixas: 1000, parcelas_ate_o_limite: 4, parcelas_acima_do_limite: 6 });
     expect(result.cortesias_autorizadas).toEqual([{ servico: "Cristalização de Vidros", contexto: "Cortesia estratégica em fechamento relevante." }]);
 
     const keys = Object.keys(result).join(" ").toLowerCase();
@@ -36,7 +36,7 @@ describe("commercial_policy — nunca expõe custo/margem, só regra de negocia�
   });
 
   it("mesma ferramenta e mesmo resultado para admin e operacional — regra de negociação não é dado financeiro gerencial", async () => {
-    fetchCommercialPolicyMock.mockResolvedValue({ maxDiscountPercent: 10, discountProgressionSteps: [5, 10], installmentThresholdAmount: 1000, maxInstallments: 4 });
+    fetchCommercialPolicyMock.mockResolvedValue({ maxDiscountPercent: 10, discountProgressionSteps: [5, 10], installmentThresholdAmount: 1000, maxInstallments: 6, maxInstallmentsUpToThreshold: 4, minNegotiationAmount: 500 });
     fetchComplimentaryOptionsMock.mockResolvedValue([]);
 
     const { buildZezinhoTools } = await import("@/lib/zezinho/generative/tools");

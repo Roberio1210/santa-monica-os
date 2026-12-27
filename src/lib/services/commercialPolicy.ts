@@ -15,6 +15,8 @@ export interface CommercialPolicyConfig {
   discountProgressionSteps: number[];
   installmentThresholdAmount: number;
   maxInstallments: number;
+  maxInstallmentsUpToThreshold: number | null;
+  minNegotiationAmount: number | null;
 }
 
 export interface ComplimentaryOption {
@@ -34,6 +36,8 @@ export async function fetchCommercialPolicy(): Promise<CommercialPolicyConfig | 
     discountProgressionSteps: (row.discountProgressionSteps as number[]) ?? [],
     installmentThresholdAmount: Number(row.installmentThresholdAmount),
     maxInstallments: row.maxInstallments,
+    maxInstallmentsUpToThreshold: row.maxInstallmentsUpToThreshold,
+    minNegotiationAmount: row.minNegotiationAmount !== null ? Number(row.minNegotiationAmount) : null,
   };
 }
 

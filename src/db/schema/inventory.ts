@@ -482,9 +482,13 @@ export const commercialPolicy = pgTable("commercial_policy", {
   maxDiscountPercent: numeric("max_discount_percent", { precision: 5, scale: 2 }).notNull(),
   /** Passos sugeridos de progressão do desconto, em %, do menor ao maior (ex.: [5, 10]) — nunca pular direto para o máximo. */
   discountProgressionSteps: jsonb("discount_progression_steps").notNull(),
-  /** Valor mínimo da venda para oferecer parcelamento. */
+  /** Limite entre as duas faixas de parcelamento: acima dele vale `maxInstallments`. */
   installmentThresholdAmount: numeric("installment_threshold_amount", { precision: 12, scale: 2 }).notNull(),
   maxInstallments: integer("max_installments").notNull(),
+  /** Parcelas para vendas até o limite. Null = sem parcelamento nessa faixa. */
+  maxInstallmentsUpToThreshold: integer("max_installments_up_to_threshold"),
+  /** Valor mínimo da venda para oferecer cortesia ou desconto. Null = sem mínimo definido. */
+  minNegotiationAmount: numeric("min_negotiation_amount", { precision: 12, scale: 2 }),
   active: active(),
   source: source(),
   notes: notes(),
