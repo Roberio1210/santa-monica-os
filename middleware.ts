@@ -15,9 +15,10 @@ import { isPathAllowedForRole, ROLE_HOME_PATH } from "@/lib/auth/permissions";
  * /api/whatsapp/webhook (Missão Z6.2/Z6.3 — a Meta precisa alcançar essa rota sem Basic Auth; a
  * autenticação própria é o verify token (GET) e a assinatura `X-Hub-Signature-256` (POST),
  * verificados dentro da própria rota, independente de `WHATSAPP_ENABLED` — que controla só o
- * ENVIO, nunca o recebimento/verificação do webhook. Ver `src/lib/integrations/whatsapp/config.ts`).
+ * ENVIO, nunca o recebimento/verificação do webhook. Ver `src/lib/integrations/whatsapp/config.ts`),
+ * e /api/agendamento/relogio (também autenticado por `CRON_SECRET` dentro da rota).
  */
-const PUBLIC_PATHS = ["/api/health", "/api/jumppark/sync", "/api/stone/sync", "/api/whatsapp/webhook"];
+const PUBLIC_PATHS = ["/api/health", "/api/jumppark/sync", "/api/stone/sync", "/api/whatsapp/webhook", "/api/agendamento/relogio"];
 
 /**
  * Missão de Usuários Individuais (V5.3) — camada NOVA, por cima do Basic Auth acima (nunca no

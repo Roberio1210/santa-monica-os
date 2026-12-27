@@ -19,3 +19,4 @@ export * from "./historicalSpreadsheet";
 export * from "./outboundMessaging";
 export * from "./whatsapp";
 export * from "./emergency";
+export * from "./booking";

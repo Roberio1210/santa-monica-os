@@ -7,6 +7,9 @@ import { resolveWhatsAppAdminActor } from "@/lib/zezinho/generative/orchestrator
 import { handleAdminConversationalMessage } from "@/lib/zezinho/generative/whatsappConversation";
 import { recordDeliveryStatusUpdate, isKnownDeliveryStatus } from "@/lib/management/whatsappConversations";
 import { maskPhone } from "@/lib/utils/mask";
+import { canUseBooking } from "@/lib/booking/config";
+import { handleBookingInbound } from "@/lib/booking/flow";
+import { getBookingDeps } from "@/lib/booking/runtime";
 
 /**
  * Missão Z6.2 (seção 8) — endpoint do webhook oficial da Meta. Rota pública (ver `PUBLIC_PATHS` em
@@ -31,7 +34,8 @@ import { maskPhone } from "@/lib/utils/mask";
  *
  * Nenhuma mensagem recebida aciona qualquer ação administrativa aqui — só grava em
  * `inbound_messages` (idempotente por `externalMessageId`) e loga se o remetente foi reconhecido
- * como admin. Nenhuma resposta automática é enviada ao cliente.
+ * como admin. A única resposta automática a cliente é a do agendamento
+ * (`src/lib/booking/`), desligada por padrão (`BOOKING_WHATSAPP_MODE`).
  *
  * Missão Z6.4 — observabilidade segura: cada mensagem persistida gera uma linha de log
  * estruturada (timestamp, provider, external_message_id, tipo, telefone MASCARADO, customer_id,
@@ -126,6 +130,20 @@ export async function POST(request: Request) {
         receivedAt: parsed.receivedAt,
       });
 
+      // Agendamento vem antes do Zézinho: um "sim" do gestor ao próprio agendamento não é pergunta para a IA.
+      let bookingAction: string | null = null;
+      if (record.wasNewInsert && canUseBooking(record.phoneE164)) {
+        try {
+          const deps = getBookingDeps();
+          const booking = deps ? await handleBookingInbound(deps, { phoneE164: record.phoneE164, messageId: record.externalMessageId, textBody: record.textBody, receivedAt: new Date(record.receivedAt) }) : null;
+          if (booking?.handled) bookingAction = booking.action;
+        } catch (error) {
+          // Falha no agendamento nunca impede as outras mensagens do lote.
+          bookingAction = "erro";
+          console.log(JSON.stringify({ scope: "booking", loggedAt: new Date().toISOString(), status: "erro_no_agendamento", externalMessageId: record.externalMessageId, errorName: error instanceof Error ? error.constructor.name : "unknown" }));
+        }
+      }
+
       // Missão Z6.5 — resolve identidade (telefone verificado -> actor), nunca do texto da mensagem.
       const adminActor = await resolveWhatsAppAdminActor(record.phoneE164);
 
@@ -134,7 +152,7 @@ export async function POST(request: Request) {
       // redundante — `handleAdminConversationalMessage` tem sua própria idempotência de saída de
       // qualquer forma, então isto é só uma otimização, nunca uma segunda camada de correção).
       let conversation: { replied: boolean; reason: string; outboundReplyId: string | null; toolsCalled: string[] } | null = null;
-      if (adminActor && record.wasNewInsert) {
+      if (adminActor && record.wasNewInsert && bookingAction === null) {
         conversation = await handleAdminConversationalMessage({
           phoneE164: record.phoneE164,
           actor: adminActor,
@@ -158,6 +176,7 @@ export async function POST(request: Request) {
           status: record.wasNewInsert ? "recebida_e_persistida" : "duplicada_ignorada_idempotencia",
           remetenteReconhecidoComoAdmin: adminActor !== null,
           adminActorId: adminActor?.id ?? null,
+          bookingAction,
           conversationalReplied: conversation?.replied ?? null,
           conversationalReason: conversation?.reason ?? null,
           conversationalToolsCalled: conversation?.toolsCalled ?? null,

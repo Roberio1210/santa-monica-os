@@ -34,6 +34,10 @@ vi.mock("@/lib/management/whatsappConversations", () => ({
   isKnownDeliveryStatus: (status: string) => ["sent", "delivered", "read", "failed"].includes(status),
 }));
 
+const handleBookingInboundMock = vi.fn();
+vi.mock("@/lib/booking/flow", () => ({ handleBookingInbound: (...args: unknown[]) => handleBookingInboundMock(...args) }));
+vi.mock("@/lib/booking/runtime", () => ({ getBookingDeps: () => ({}) }));
+
 const ENV_KEYS = ["WHATSAPP_ENABLED", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_BUSINESS_ACCOUNT_ID", "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_WEBHOOK_VERIFY_TOKEN", "WHATSAPP_APP_SECRET"] as const;
 let snapshot: Record<string, string | undefined>;
 
@@ -479,5 +483,44 @@ describe("POST /api/whatsapp/webhook — processamento de status (Missão Z6.7)"
 
     expect(response.status).toBe(200); // nunca 500, mesmo com erro real no bloco de mensagens
     expect(recordDeliveryStatusUpdateMock).toHaveBeenCalledWith(expect.objectContaining({ wamid: "wamid.OUT6" }));
+  });
+});
+
+describe("POST /api/whatsapp/webhook — agendamento antes do Zézinho", () => {
+  const post = async (messages: Array<{ from: string; id: string; text: string }>) => {
+    process.env.WHATSAPP_APP_SECRET = "segredo";
+    const raw = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { display_phone_number: "554832220000" }, messages: messages.map((m) => ({ from: m.from, id: m.id, timestamp: "1798390000", type: "text", text: { body: m.text } })) } }] }] });
+    const signature = `sha256=${createHmac("sha256", "segredo").update(raw, "utf-8").digest("hex")}`;
+    const { POST } = await import("@/app/api/whatsapp/webhook/route");
+    return POST(new Request("https://x.test/api/whatsapp/webhook", { method: "POST", body: raw, headers: { "x-hub-signature-256": signature } }));
+  };
+  beforeEach(() => {
+    handleBookingInboundMock.mockReset();
+    resolveWhatsAppAdminActorMock.mockResolvedValue({ id: "a1" });
+    recordInboundMessageMock.mockImplementation(async (m: { receivedAt: Date }) => ({ ...m, receivedAt: m.receivedAt.toISOString(), customerId: null, wasNewInsert: true }));
+    vi.stubEnv("BOOKING_TEST_PHONES", "48999990000");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  const own = { from: "5548999990000", id: "w1", text: "sim" };
+
+  it("desligado: nada muda, o Zézinho responde como antes", async () => {
+    await post([own]);
+    expect(handleBookingInboundMock).not.toHaveBeenCalled();
+    expect(handleAdminConversationalMessageMock).toHaveBeenCalledTimes(1);
+  });
+  it("teste: só o número autorizado entra, e o Zézinho não responde junto", async () => {
+    vi.stubEnv("BOOKING_WHATSAPP_MODE", "teste");
+    handleBookingInboundMock.mockResolvedValue({ handled: true, action: "confirmado" });
+    await post([own, { from: "5548988887777", id: "w2", text: "sim" }]);
+    expect(handleBookingInboundMock).toHaveBeenCalledTimes(1);
+    expect(handleAdminConversationalMessageMock).toHaveBeenCalledTimes(1);
+    expect(handleAdminConversationalMessageMock.mock.calls[0][0]).toMatchObject({ phoneE164: "+5548988887777" });
+  });
+  it("erro no agendamento não derruba as outras mensagens", async () => {
+    vi.stubEnv("BOOKING_WHATSAPP_MODE", "teste");
+    handleBookingInboundMock.mockRejectedValue(new Error("banco"));
+    const response = await post([own, { from: "5548988887777", id: "w2", text: "oi" }]);
+    expect(response.status).toBe(200);
+    expect(handleAdminConversationalMessageMock).toHaveBeenCalledTimes(1);
   });
 });

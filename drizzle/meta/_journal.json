@@ -456,6 +456,13 @@
       "when": 1791123425696,
       "tag": "0064_emergency_phase1",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1791200000000,
+      "tag": "0065_wash_bookings",
+      "breakpoints": true
     }
   ]
 }
