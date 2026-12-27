@@ -17,3 +17,8 @@ export function canUseBooking(phoneE164: string): boolean {
   const equivalent = brazilianNineDigitEquivalent(phoneE164);
   return allowed.some((p) => p !== null && (p === phoneE164 || p === equivalent));
 }
+
+/** Nome do modelo de lembrete já aprovado pela Meta. Vazio = lembrete só dentro da janela de 24h. */
+export function reminderTemplateName(): string | null {
+  return process.env.BOOKING_REMINDER_TEMPLATE?.trim() || null;
+}

@@ -1,8 +1,8 @@
-import { saoPauloDateISO } from "@/lib/utils/timezone";
+import { addDaysIso, saoPauloDateISO } from "@/lib/utils/timezone";
 import { alreadyConfirmedMessage, askMessage, bookingLinkMessage, confirmedMessage, declinedMessage, slotTakenMessage } from "./messages";
 import { classifyReply, parseBookingRequest, parseTimeChoice, wantsToBook, type BookingRequest } from "./parse";
 import { checkPrice } from "./pricing";
-import { autoConfirmAt, slotInstant } from "./rules";
+import { autoConfirmAt, reminderAt, slotInstant, type ExternalUse } from "./rules";
 import { MAX_SEND_ATTEMPTS, type BookingStore, type ReserveResult } from "./store";
 import type { Booking, ConfirmedBy } from "./types";
 
@@ -21,6 +21,10 @@ export interface BookingDeps {
   store: BookingStore;
   sendText(phoneE164: string, text: string): Promise<SendOutcome>;
   sendPdf(phoneE164: string, booking: Booking): Promise<SendOutcome>;
+  /** Texto (ou modelo aprovado, fora da janela de 24h) e o PDF, se o cliente ainda não o recebeu. */
+  sendReminder(phoneE164: string, booking: Booking): Promise<SendOutcome>;
+  /** Vagas ocupadas na agenda do JumpPark. Sem acesso a ela, devolve vazio: não trava o atendimento. */
+  externalUse(date: string): Promise<ExternalUse[]>;
   now(): Date;
 }
 
@@ -109,7 +113,7 @@ async function handleRequest(deps: BookingDeps, input: BookingInbound, request: 
     source: "whatsapp" as const,
   };
   const attention = price.total === null ? "O valor do pedido não confere com a tabela. Confirme com o cliente." : null;
-  const reserved = await store.reserve({ ...base, status: "aguardando_confirmacao", attention }, deps.now());
+  const reserved = await store.reserve({ ...base, status: "aguardando_confirmacao", attention }, deps.now(), await deps.externalUse(request.date));
   if (!reserved.ok) {
     const waiting = await store.createWithoutSlot({ ...base, status: "escolhendo_horario", attention });
     await deps.sendText(input.phoneE164, slotTakenMessage(waiting, reserved.free));
@@ -125,7 +129,7 @@ async function handleTimeChoice(deps: BookingDeps, open: Booking, input: Booking
     await deps.store.patch(open.id, { attention: "O cliente está escolhendo outro horário. Veja a conversa.", lastInboundAt: input.receivedAt });
     return done("equipe_responde");
   }
-  const result: ReserveResult = await deps.store.chooseTime(open.id, time, deps.now());
+  const result: ReserveResult = await deps.store.chooseTime(open.id, time, deps.now(), await deps.externalUse(open.date));
   if (!result.ok) {
     await deps.sendText(input.phoneE164, slotTakenMessage({ ...open, time }, result.free));
     return done("horario_indisponivel");
@@ -185,11 +189,12 @@ export interface ClockResult {
   confirmed: number;
   expired: number;
   resent: number;
+  reminded: number;
 }
 
 /** Roda a cada poucos minutos: confirma quem não respondeu e refaz envios que falharam. */
 export async function runBookingClock(deps: BookingDeps, canContact: (phoneE164: string) => boolean): Promise<ClockResult> {
-  const result: ClockResult = { confirmed: 0, expired: 0, resent: 0 };
+  const result: ClockResult = { confirmed: 0, expired: 0, resent: 0, reminded: 0 };
   for (const booking of await deps.store.dueForAutoConfirm(deps.now())) {
     if (!booking.phoneE164 || !canContact(booking.phoneE164)) continue;
     if (slotInstant(booking.date, booking.time) <= deps.now()) {
@@ -201,6 +206,15 @@ export async function runBookingClock(deps: BookingDeps, canContact: (phoneE164:
   for (const booking of await deps.store.confirmedAwaitingSend(deps.now())) {
     if (!canContact(booking.phoneE164!) || slotInstant(booking.date, booking.time) <= deps.now()) continue;
     if (await deliverConfirmation(deps, booking.id)) result.resent++;
+  }
+  const today = saoPauloDateISO(deps.now());
+  for (const booking of await deps.store.awaitingReminder(today, addDaysIso(today, 1))) {
+    if (!canContact(booking.phoneE164!) || slotInstant(booking.date, booking.time) <= deps.now()) continue;
+    const due = reminderAt(booking, booking.confirmedAt ?? booking.createdAt);
+    if (!due || due > deps.now() || !(await deps.store.claimReminder(booking.id, deps.now()))) continue;
+    const sent = await deps.sendReminder(booking.phoneE164!, booking);
+    if (sent.success) result.reminded++;
+    else await deps.store.patch(booking.id, { attention: "O lembrete não foi enviado. Avise o cliente.", lastSendError: sent.result });
   }
   return result;
 }

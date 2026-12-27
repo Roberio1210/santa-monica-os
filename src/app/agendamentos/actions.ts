@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
 import { confirmBooking } from "@/lib/booking/flow";
 import type { SlotProblem } from "@/lib/booking/rules";
-import { getBookingDeps, getBookingStore } from "@/lib/booking/runtime";
+import { getBookingDeps, getBookingStore, jumpParkUse } from "@/lib/booking/runtime";
 import { normalizeBrazilianPhoneToE164 } from "@/lib/integrations/whatsapp/phone";
 import { isValidIsoDate } from "@/lib/utils/timezone";
 
@@ -13,7 +13,7 @@ const PROBLEMS: Record<SlotProblem, string> = {
   fora_do_atendimento: "Não atendemos nesse dia ou horário.",
   ja_passou: "Esse horário já passou.",
   horario_lotado: "Esse horário já tem 2 clientes.",
-  periodo_lotado: "Esse período já tem 6 clientes.",
+  periodo_lotado: "Esse período já está cheio. Limite: 5 carros de manhã (6 se houver um às 08:00) e 6 à tarde.",
 };
 
 const text = (form: FormData, key: string, max = 120) => String(form.get(key) ?? "").trim().slice(0, max);
@@ -61,6 +61,7 @@ export async function addBookingAction(form: FormData) {
       source: "equipe",
     },
     now,
+    await jumpParkUse(date),
   );
   back(date, result.ok ? undefined : PROBLEMS[result.problem]);
 }
@@ -73,7 +74,7 @@ export async function confirmBookingAction(form: FormData) {
   if (!deps) back(date, "Banco indisponível.");
   const booking = await deps.store.get(text(form, "id", 40));
   if (!booking || (booking.status !== "aguardando_confirmacao" && booking.status !== "escolhendo_horario")) back(date, "Esse pedido já foi resolvido.");
-  const chosen = await deps.store.chooseTime(booking.id, text(form, "time", 5), new Date());
+  const chosen = await deps.store.chooseTime(booking.id, text(form, "time", 5), new Date(), await deps.externalUse(booking.date));
   if (!chosen.ok) back(date, PROBLEMS[chosen.problem]);
   await confirmBooking(deps, booking.id, "equipe");
   const after = await deps.store.get(booking.id);

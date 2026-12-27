@@ -1,0 +1,1 @@
+ALTER TABLE "wash_bookings" ADD COLUMN "reminder_at" timestamp with time zone;

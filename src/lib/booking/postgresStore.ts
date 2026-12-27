@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, s
 import type { Database, DbOrTx } from "@/db/client";
 import { washBookings } from "@/db/schema";
 import { brazilianNineDigitEquivalent } from "@/lib/integrations/whatsapp/phone";
-import { freeSlots, slotProblem, type SlotUse } from "./rules";
+import { freeSlots, mergeUse, slotProblem } from "./rules";
 import { MAX_SEND_ATTEMPTS, SEND_RETRY_AFTER_MS, type BookingStore, type ReserveResult } from "./store";
 import type { Booking, ConfirmedBy, NewBooking } from "./types";
 
@@ -31,6 +31,7 @@ function toBooking(r: Row): Booking {
     sendAttempts: r.sendAttempts,
     lastSendAt: r.lastSendAt,
     lastSendError: r.lastSendError,
+    reminderAt: r.reminderAt,
     createdAt: r.createdAt,
   };
 }
@@ -38,12 +39,11 @@ function toBooking(r: Row): Booking {
 const HOLDS_SLOT = ["aguardando_confirmacao", "confirmado"] as const;
 const samePhone = (phone: string) => inArray(washBookings.phoneE164, [phone, brazilianNineDigitEquivalent(phone)].filter((p): p is string => p !== null));
 
-async function takenOn(db: DbOrTx, date: string, exceptId?: string): Promise<SlotUse[]> {
-  const rows = await db
-    .select({ date: washBookings.slotDate, time: washBookings.slotTime })
+async function takenOn(db: DbOrTx, date: string, exceptId?: string) {
+  return db
+    .select({ date: washBookings.slotDate, time: washBookings.slotTime, vehicle: washBookings.vehicle, phoneE164: washBookings.phoneE164 })
     .from(washBookings)
     .where(and(eq(washBookings.slotDate, date), inArray(washBookings.status, [...HOLDS_SLOT]), exceptId ? ne(washBookings.id, exceptId) : undefined));
-  return rows;
 }
 
 /** Fila por dia: só uma reserva por vez confere e grava as vagas daquela data. */
@@ -89,21 +89,21 @@ const canSend = (now: Date) =>
 
 export function createPostgresBookingStore(db: Database): BookingStore {
   return {
-    async reserve(input, now): Promise<ReserveResult> {
+    async reserve(input, now, external): Promise<ReserveResult> {
       return db.transaction(async (tx) => {
         await lockDay(tx, input.date);
-        const taken = await takenOn(tx, input.date);
+        const taken = mergeUse(await takenOn(tx, input.date), external, input);
         const problem = slotProblem(input.date, input.time, taken, now);
         if (problem) return { ok: false as const, problem, free: freeSlots(input.date, taken, now) };
         return { ok: true as const, booking: await insert(tx, input) };
       });
     },
-    async chooseTime(id, time, now): Promise<ReserveResult> {
+    async chooseTime(id, time, now, external): Promise<ReserveResult> {
       return db.transaction(async (tx) => {
         const [current] = await tx.select().from(washBookings).where(eq(washBookings.id, id)).limit(1);
         if (!current) throw new Error("Agendamento não encontrado.");
         await lockDay(tx, current.slotDate);
-        const taken = await takenOn(tx, current.slotDate, id);
+        const taken = mergeUse(await takenOn(tx, current.slotDate, id), external, current);
         const problem = slotProblem(current.slotDate, time, taken, now);
         if (problem) return { ok: false as const, problem, free: freeSlots(current.slotDate, taken, now) };
         const [row] = await tx.update(washBookings).set({ slotTime: time, status: "aguardando_confirmacao", updatedAt: new Date() }).where(eq(washBookings.id, id)).returning();
@@ -170,6 +170,21 @@ export function createPostgresBookingStore(db: Database): BookingStore {
     async confirmedAwaitingSend(now) {
       const rows = await db.select().from(washBookings).where(canSend(now)).limit(20);
       return rows.map(toBooking);
+    },
+    async awaitingReminder(from, to) {
+      const rows = await db
+        .select()
+        .from(washBookings)
+        .where(and(eq(washBookings.status, "confirmado"), isNull(washBookings.reminderAt), isNotNull(washBookings.phoneE164), gte(washBookings.slotDate, from), lte(washBookings.slotDate, to)));
+      return rows.map(toBooking);
+    },
+    async claimReminder(id, now) {
+      const [row] = await db
+        .update(washBookings)
+        .set({ reminderAt: now, updatedAt: now })
+        .where(and(eq(washBookings.id, id), eq(washBookings.status, "confirmado"), isNull(washBookings.reminderAt)))
+        .returning();
+      return row ? toBooking(row) : null;
     },
     async claimSend(id, now) {
       const [row] = await db

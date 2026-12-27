@@ -58,6 +58,23 @@ export function confirmedMessage(b: Booking, by: "cliente" | "tempo"): string {
   ].join("\n");
 }
 
+export function reminderMessage(b: Booking, today: string): string {
+  return [
+    `${hello(b.customerName)} Passando para lembrar do seu horário na Estética Automotiva Santa Mônica. 🚗`,
+    "",
+    `📅 ${b.date === today ? "Hoje" : "Amanhã"}, ${longDate(b.date)}, às ${b.time}`,
+    `🚗 ${b.vehicle}`,
+    "",
+    `Endereço: ${ADDRESS}.`,
+    "Se não puder vir, avise por aqui.",
+  ].join("\n");
+}
+
+/** Variáveis do modelo aprovado na Meta, na ordem: nome, data, horário, veículo. */
+export function reminderTemplateParams(b: Booking): string[] {
+  return [b.customerName ?? "cliente", longDate(b.date), b.time, b.vehicle];
+}
+
 export function declinedMessage(): string {
   return "Tudo bem, não confirmei o horário. Se quiser outro dia ou horário, escreva por aqui que a nossa equipe te ajuda.";
 }

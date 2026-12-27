@@ -44,6 +44,28 @@ describe("trava de números", () => {
   });
 });
 
+describe("lembrete", () => {
+  const late = { ...(booking as object), lastInboundAt: null, pdfSentAt: null } as never;
+  beforeEach(() => {
+    vi.stubEnv("BOOKING_WHATSAPP_MODE", "teste");
+    vi.stubEnv("BOOKING_TEST_PHONES", "48999990000");
+  });
+  it("fora das 24h e sem modelo aprovado, não tenta enviar", async () => {
+    vi.stubEnv("BOOKING_REMINDER_TEMPLATE", "");
+    const { getBookingDeps } = await import("./runtime");
+    expect((await getBookingDeps()!.sendReminder("+5548999990000", late)).success).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("com modelo aprovado, manda o modelo com o PDF", async () => {
+    vi.stubEnv("BOOKING_REMINDER_TEMPLATE", "lembrete_agendamento");
+    const { getBookingDeps } = await import("./runtime");
+    expect((await getBookingDeps()!.sendReminder("+5548999990000", late)).success).toBe(true);
+    const body = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(body).toMatchObject({ type: "template", template: { name: "lembrete_agendamento", language: { code: "pt_BR" } } });
+    expect(body.template.components[1].parameters.map((p: { text: string }) => p.text)).toEqual(["Ana", "terça-feira, 29/12", "09:00", "Hatch"]);
+  });
+});
+
 describe("relógio", () => {
   it("exige o segredo e não faz nada desligado", async () => {
     vi.stubEnv("CRON_SECRET", "abc");

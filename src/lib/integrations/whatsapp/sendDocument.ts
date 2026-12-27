@@ -1,6 +1,7 @@
 import "server-only";
 import type { WhatsAppCloudApiConfig } from "./config";
 import type { WhatsAppSendOutcome } from "./sendText";
+import type { WhatsAppTemplateRef } from "./templates";
 
 const GRAPH_API_VERSION = "v21.0";
 
@@ -10,8 +11,8 @@ async function describeError(response: Response): Promise<string> {
   return `HTTP ${response.status}${body?.error ? `: ${body.error.message ?? "sem mensagem"} (code ${body.error.code ?? "?"})` : ""}`;
 }
 
-/** Envia um PDF em dois passos da Cloud API: sobe o arquivo e manda a mensagem de documento. */
-export async function sendWhatsAppPdf(config: WhatsAppCloudApiConfig, phoneE164: string, file: Uint8Array<ArrayBuffer>, filename: string): Promise<WhatsAppSendOutcome> {
+/** Dois passos da Cloud API: sobe o arquivo e manda a mensagem que o cita. */
+async function sendWithPdf(config: WhatsAppCloudApiConfig, phoneE164: string, file: Uint8Array<ArrayBuffer>, filename: string, message: (mediaId: string) => object): Promise<WhatsAppSendOutcome> {
   const base = `https://graph.facebook.com/${GRAPH_API_VERSION}/${config.phoneNumberId}`;
   const headers = { Authorization: `Bearer ${config.accessToken}` };
   try {
@@ -27,7 +28,7 @@ export async function sendWhatsAppPdf(config: WhatsAppCloudApiConfig, phoneE164:
     const response = await fetch(`${base}/messages`, {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ messaging_product: "whatsapp", to: phoneE164, type: "document", document: { id: mediaId, filename } }),
+      body: JSON.stringify({ messaging_product: "whatsapp", to: phoneE164, ...message(mediaId) }),
     });
     if (!response.ok) return { success: false, result: `Falha ao enviar o PDF (${await describeError(response)}).` };
     const data = (await response.json().catch(() => null)) as { messages?: Array<{ id?: string }> } | null;
@@ -35,4 +36,23 @@ export async function sendWhatsAppPdf(config: WhatsAppCloudApiConfig, phoneE164:
   } catch {
     return { success: false, result: "Erro de rede ao enviar o PDF." };
   }
+}
+
+export function sendWhatsAppPdf(config: WhatsAppCloudApiConfig, phoneE164: string, file: Uint8Array<ArrayBuffer>, filename: string): Promise<WhatsAppSendOutcome> {
+  return sendWithPdf(config, phoneE164, file, filename, (id) => ({ type: "document", document: { id, filename } }));
+}
+
+/** Modelo aprovado pela Meta com o PDF no cabeçalho: o único envio aceito fora da janela de 24h. */
+export function sendWhatsAppPdfTemplate(config: WhatsAppCloudApiConfig, phoneE164: string, template: WhatsAppTemplateRef, params: string[], file: Uint8Array<ArrayBuffer>, filename: string): Promise<WhatsAppSendOutcome> {
+  return sendWithPdf(config, phoneE164, file, filename, (id) => ({
+    type: "template",
+    template: {
+      name: template.name,
+      language: { code: template.language },
+      components: [
+        { type: "header", parameters: [{ type: "document", document: { id, filename } }] },
+        { type: "body", parameters: params.map((text) => ({ type: "text", text })) },
+      ],
+    },
+  }));
 }

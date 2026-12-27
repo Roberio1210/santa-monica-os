@@ -4,8 +4,9 @@ import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { bookingMode } from "@/lib/booking/config";
 import { longDate, valueLabel } from "@/lib/booking/messages";
-import { CLOSED_DATES, freeSlots, slotsFor } from "@/lib/booking/rules";
+import { CLOSED_DATES, freeSlots, mergeUse, slotsFor, toSlotTime } from "@/lib/booking/rules";
 import { getBookingStore } from "@/lib/booking/runtime";
+import { fetchJumpParkAgenda } from "@/lib/integrations/jumppark/scheduling";
 import type { Booking } from "@/lib/booking/types";
 import { addDaysIso, isValidIsoDate, saoPauloDateISO, saoPauloTimeHM } from "@/lib/utils/timezone";
 import { addBookingAction, cancelBookingAction, confirmBookingAction, resolveAttentionAction } from "./actions";
@@ -18,6 +19,11 @@ const STATUS: Record<Booking["status"], string> = {
   aguardando_confirmacao: "Aguardando resposta",
   confirmado: "Confirmado",
   cancelado: "Cancelado",
+};
+const JUMPPARK_OFF = {
+  nao_configurado: "O JumpPark não está configurado neste ambiente. As vagas acima não contam a agenda de lá.",
+  sem_permissao: "O JumpPark não liberou a consulta da agenda (exige o pacote premium). As vagas acima não contam a agenda de lá.",
+  indisponivel: "O JumpPark não respondeu agora. As vagas acima não contam a agenda de lá.",
 };
 const MODE = { desligado: "Envio automático desligado", teste: "Modo teste: só números autorizados", ativo: "Envio automático ligado" };
 
@@ -41,6 +47,7 @@ function BookingCard({ b, date }: { b: Booking; date: string }) {
         </p>
       ) : null}
       {b.status === "confirmado" && b.lastInboundAt ? <p className="text-xs text-foreground-muted">{b.pdfSentAt ? "PDF enviado" : "PDF ainda não enviado"}</p> : null}
+      {b.reminderAt ? <p className="text-xs text-foreground-muted">Lembrete tratado {longDate(saoPauloDateISO(b.reminderAt))} às {saoPauloTimeHM(b.reminderAt)}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         {open ? (
           <form action={confirmBookingAction} className="flex items-center gap-2">
@@ -86,8 +93,9 @@ export default async function AgendamentosPage({ searchParams }: { searchParams:
   const store = getBookingStore();
   if (!store) return <EmptyState title="Banco indisponível" description="Os agendamentos aparecem aqui quando o banco estiver configurado." />;
 
-  const [bookings, attention] = await Promise.all([store.listByDate(date), store.listNeedingAttention(today)]);
-  const free = freeSlots(date, bookings.filter((b) => b.status !== "escolhendo_horario"), now);
+  const [bookings, attention, jumpPark] = await Promise.all([store.listByDate(date), store.listNeedingAttention(today), fetchJumpParkAgenda(date)]);
+  const external = jumpPark.ok ? jumpPark.appointments : [];
+  const free = freeSlots(date, mergeUse(bookings.filter((b) => b.status !== "escolhendo_horario"), external.map((a) => ({ ...a, time: toSlotTime(a.time) }))), now);
   const day = longDate(date);
 
   return (
@@ -134,6 +142,24 @@ export default async function AgendamentosPage({ searchParams }: { searchParams:
         ) : (
           <EmptyState title="Nenhum agendamento neste dia" />
         )}
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="text-base font-semibold text-foreground">Agenda do JumpPark</h2>
+        {!jumpPark.ok ? <p className="text-sm text-warning">{JUMPPARK_OFF[jumpPark.reason]}</p> : null}
+        {jumpPark.ok && external.length === 0 ? <p className="text-sm text-foreground-muted">Nada marcado no JumpPark neste dia.</p> : null}
+        {external.length > 0 ? (
+          <ul className="flex flex-col gap-3">
+            {external.map((a) => (
+              <li key={a.id} className="rounded-xl border border-border p-4">
+                <p className="font-medium text-foreground">
+                  {a.time} · {a.customerName ?? "Sem nome"}
+                </p>
+                <p className="text-sm text-foreground-muted">{[a.vehicle, a.plate, ...a.services, a.situation].filter(Boolean).join(" · ")}</p>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </section>
 
       {free.length > 0 ? (

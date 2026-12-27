@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { classifyReply, parseBookingRequest, parseTimeChoice, wantsToBook } from "./parse";
 import { buildConfirmationPdf } from "./pdf";
 import { checkPrice } from "./pricing";
-import { autoConfirmAt, CLOSED_DATES, freeSlots, slotInstant, slotProblem, slotsFor } from "./rules";
+import { autoConfirmAt, CLOSED_DATES, freeSlots, mergeUse, reminderAt, slotInstant, slotProblem, slotsFor, toSlotTime, type ExternalUse } from "./rules";
 
 const at = (date: string, time: string) => slotInstant(date, time);
 const PHONE = "+5548999990000";
@@ -39,6 +39,31 @@ describe("vagas", () => {
     expect(slotProblem(d, "11:00", six, now)).toBe("periodo_lotado");
     expect(freeSlots(d, six, now)).toEqual(["13:00", "14:00", "15:00", "16:00", "17:00"]);
     expect(slotProblem("2026-12-28", "08:00", [], now)).toBe("ja_passou");
+  });
+  it("de manhã cabem 5, ou 6 quando há um carro às 08:00; à tarde, 6", () => {
+    const d = "2026-12-29";
+    const use = (...times: string[]) => times.map((time) => ({ date: d, time }));
+    const five = use("09:00", "09:00", "10:00", "10:00", "11:00");
+    expect(slotProblem(d, "11:00", five, now)).toBe("periodo_lotado");
+    expect(slotProblem(d, "08:00", five, now)).toBeNull();
+    expect(slotProblem(d, "11:00", use("08:00", "09:00", "09:00", "10:00", "10:00"), now)).toBeNull();
+    expect(slotProblem(d, "17:00", use("13:00", "13:00", "14:00", "14:00", "15:00"), now)).toBeNull();
+    expect(slotProblem(d, "17:00", use("13:00", "13:00", "14:00", "14:00", "15:00", "15:00"), now)).toBe("periodo_lotado");
+  });
+  it("soma a agenda do JumpPark sem contar o mesmo carro duas vezes", () => {
+    const d = "2026-12-29";
+    const ours = [{ date: d, time: "09:00", vehicle: "SUV / Sedan (Compass, ABC1D23)", phoneE164: "+5548999990000" }];
+    const ext = (plate: string | null, ...phones: string[]): ExternalUse => ({ date: d, time: "09:00", plate, phones });
+    expect(mergeUse(ours, [ext("abc-1d23"), ext(null, "(48) 99999-0000"), ext("XYZ9Z99")])).toHaveLength(2);
+    expect(mergeUse(ours, [ext("XYZ9Z99")], { vehicle: "Hatch XYZ9Z99", phoneE164: null })).toHaveLength(1);
+    expect(["07:30", "08:30", "12:15", "17:45", "19:00"].map(toSlotTime)).toEqual(["08:00", "08:00", "13:00", "17:00", "17:00"]);
+  });
+  it("lembrete na véspera, ou às 8h do dia para quem marcou em cima", () => {
+    const slot = (time: string) => ({ date: "2026-12-30", time });
+    expect(reminderAt(slot("09:00"), at("2026-12-28", "09:00"))).toEqual(at("2026-12-29", "10:00"));
+    expect(reminderAt(slot("14:00"), at("2026-12-29", "15:00"))).toEqual(at("2026-12-30", "08:00"));
+    expect(reminderAt(slot("09:00"), at("2026-12-29", "15:00"))).toBeNull();
+    expect(reminderAt(slot("14:00"), at("2026-12-30", "09:00"))).toBeNull();
   });
 });
 
@@ -92,6 +117,7 @@ describe("conversa", () => {
   let fail: boolean;
   let store: ReturnType<typeof createMemoryBookingStore>;
   let deps: BookingDeps;
+  let external: ExternalUse[];
   let seq = 0;
   const say = (textBody: string | null, phoneE164 = PHONE) => handleBookingInbound(deps, { phoneE164, messageId: `m${++seq}`, textBody, receivedAt: now });
   const clock = () => runBookingClock(deps, () => true);
@@ -99,13 +125,14 @@ describe("conversa", () => {
     now = at("2026-12-28", "09:00");
     sent = [];
     fail = false;
+    external = [];
     store = createMemoryBookingStore();
     const send = (what: string) => {
       if (fail) return { success: false, result: "falhou" };
       sent.push(what);
       return { success: true, result: "ok" };
     };
-    deps = { store, now: () => now, sendText: async (_p, t) => send(t), sendPdf: async () => send("PDF") };
+    deps = { store, now: () => now, sendText: async (_p, t) => send(t), sendPdf: async () => send("PDF"), sendReminder: async () => send("LEMBRETE"), externalUse: async () => external };
   });
 
   it("pergunta e, com o sim, confirma e manda o PDF uma única vez", async () => {
@@ -179,6 +206,28 @@ describe("conversa", () => {
     fail = false;
     now = at("2026-12-28", "18:00");
     expect((await clock()).confirmed).toBe(0);
+  });
+  it("horário cheio no JumpPark não é vendido de novo", async () => {
+    external = ["AAA1A11", "BBB2B22"].map((plate) => ({ date: "2026-12-29", time: "09:00", plate, phones: [] }));
+    expect((await say(request())).action).toBe("horario_indisponivel");
+    expect((await say("9h")).action).toBe("horario_indisponivel");
+    expect((await say("10h")).action).toBe("perguntou");
+  });
+  it("lembra uma vez só, na véspera, e avisa a equipe se não sair", async () => {
+    await say(request({ dia: "quarta-feira, 30/12" }));
+    await say("sim");
+    now = at("2026-12-29", "09:45");
+    expect((await clock()).reminded).toBe(0);
+    now = at("2026-12-29", "10:00");
+    expect((await clock()).reminded).toBe(1);
+    expect((await clock()).reminded).toBe(0);
+    expect(sent.filter((s) => s === "LEMBRETE")).toHaveLength(1);
+    await say(request({ dia: "quinta-feira, 31/12" }));
+    await say("sim");
+    now = at("2026-12-30", "10:00");
+    fail = true;
+    expect((await clock()).reminded).toBe(0);
+    expect(store.all()[1].attention).toContain("lembrete");
   });
   it("quem escreve com as próprias palavras recebe o link da página", async () => {
     expect((await say("Boa tarde! Gostaria de agendar")).action).toBe("enviou_link");

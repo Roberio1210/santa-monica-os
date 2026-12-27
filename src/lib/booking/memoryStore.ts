@@ -1,4 +1,4 @@
-import { freeSlots, slotProblem } from "./rules";
+import { freeSlots, mergeUse, slotProblem } from "./rules";
 import { MAX_SEND_ATTEMPTS, SEND_RETRY_AFTER_MS, type BookingStore, type ReserveResult } from "./store";
 import type { Booking, NewBooking } from "./types";
 
@@ -15,7 +15,7 @@ export function createMemoryBookingStore(): BookingStore & { all(): Booking[] } 
     const { requestMessageId, source, ...rest } = input;
     void source;
     const id = `b${++seq}`;
-    const booking: Booking = { confirmedBy: null, confirmedAt: null, ...rest, id, autoConfirmAt: null, textSentAt: null, pdfSentAt: null, sendAttempts: 0, lastSendAt: null, lastSendError: null, createdAt: new Date(seq) };
+    const booking: Booking = { confirmedBy: null, confirmedAt: null, ...rest, id, autoConfirmAt: null, textSentAt: null, pdfSentAt: null, sendAttempts: 0, lastSendAt: null, lastSendError: null, reminderAt: null, createdAt: new Date(seq) };
     rows.set(id, booking);
     if (requestMessageId) requests.set(requestMessageId, id);
     return booking;
@@ -25,13 +25,14 @@ export function createMemoryBookingStore(): BookingStore & { all(): Booking[] } 
 
   return {
     all: () => [...rows.values()],
-    async reserve(input, now): Promise<ReserveResult> {
-      const problem = slotProblem(input.date, input.time, taken(input.date), now);
-      return problem ? { ok: false, problem, free: freeSlots(input.date, taken(input.date), now) } : { ok: true, booking: insert(input) };
+    async reserve(input, now, external): Promise<ReserveResult> {
+      const used = mergeUse(taken(input.date), external, input);
+      const problem = slotProblem(input.date, input.time, used, now);
+      return problem ? { ok: false, problem, free: freeSlots(input.date, used, now) } : { ok: true, booking: insert(input) };
     },
-    async chooseTime(id, time, now) {
+    async chooseTime(id, time, now, external) {
       const current = rows.get(id)!;
-      const others = taken(current.date, id);
+      const others = mergeUse(taken(current.date, id), external, current);
       const problem = slotProblem(current.date, time, others, now);
       if (problem) return { ok: false, problem, free: freeSlots(current.date, others, now) };
       const next: Booking = { ...current, time, status: "aguardando_confirmacao" };
@@ -53,6 +54,14 @@ export function createMemoryBookingStore(): BookingStore & { all(): Booking[] } 
     },
     dueForAutoConfirm: async (now) => [...rows.values()].filter((b) => b.status === "aguardando_confirmacao" && !b.attention && b.autoConfirmAt && b.autoConfirmAt <= now),
     confirmedAwaitingSend: async (now) => [...rows.values()].filter((b) => retryable(b, now)),
+    awaitingReminder: async (from, to) => [...rows.values()].filter((b) => b.status === "confirmado" && !b.reminderAt && b.phoneE164 && b.date >= from && b.date <= to),
+    async claimReminder(id, now) {
+      const current = rows.get(id);
+      if (!current || current.status !== "confirmado" || current.reminderAt) return null;
+      const next = { ...current, reminderAt: now };
+      rows.set(id, next);
+      return next;
+    },
     async claimSend(id, now) {
       const current = rows.get(id);
       if (!current || !retryable(current, now)) return null;

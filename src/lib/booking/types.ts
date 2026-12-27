@@ -27,6 +27,8 @@ export interface Booking {
   sendAttempts: number;
   lastSendAt: Date | null;
   lastSendError: string | null;
+  /** Quando o lembrete foi tratado. Preenchido uma vez só, mesmo se o envio falhar. */
+  reminderAt: Date | null;
   createdAt: Date;
 }
 
@@ -37,4 +39,4 @@ export type NewBooking = Pick<Booking, "phoneE164" | "customerName" | "vehicle" 
   source: "whatsapp" | "equipe";
 };
 
-export type BookingPatch = Partial<Pick<Booking, "status" | "confirmedBy" | "autoConfirmAt" | "lastInboundAt" | "attention" | "confirmedAt" | "textSentAt" | "pdfSentAt" | "lastSendError" | "date" | "time">>;
+export type BookingPatch = Partial<Pick<Booking, "status" | "confirmedBy" | "autoConfirmAt" | "lastInboundAt" | "attention" | "confirmedAt" | "textSentAt" | "pdfSentAt" | "lastSendError" | "reminderAt" | "date" | "time">>;

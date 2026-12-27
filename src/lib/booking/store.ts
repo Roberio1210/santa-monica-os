@@ -1,4 +1,4 @@
-import type { SlotProblem } from "./rules";
+import type { ExternalUse, SlotProblem } from "./rules";
 import type { Booking, BookingPatch, BookingStatus, NewBooking } from "./types";
 
 export const MAX_SEND_ATTEMPTS = 3;
@@ -9,9 +9,9 @@ export type ReserveResult = { ok: true; booking: Booking } | { ok: false; proble
 
 export interface BookingStore {
   /** Confere a vaga e grava numa operação só, sem deixar dois pedidos ocuparem o mesmo lugar. */
-  reserve(input: NewBooking, now: Date): Promise<ReserveResult>;
+  reserve(input: NewBooking, now: Date, external: ExternalUse[]): Promise<ReserveResult>;
   /** Troca o horário de um agendamento em aberto, com a mesma garantia. */
-  chooseTime(id: string, time: string, now: Date): Promise<ReserveResult>;
+  chooseTime(id: string, time: string, now: Date, external: ExternalUse[]): Promise<ReserveResult>;
   /** Grava sem ocupar vaga (cliente ainda escolhendo o horário). */
   createWithoutSlot(input: NewBooking): Promise<Booking>;
   get(id: string): Promise<Booking | null>;
@@ -23,6 +23,10 @@ export interface BookingStore {
   patch(id: string, patch: BookingPatch, onlyIf?: { status?: BookingStatus; noAttention?: boolean }): Promise<Booking | null>;
   dueForAutoConfirm(now: Date): Promise<Booking[]>;
   confirmedAwaitingSend(now: Date): Promise<Booking[]>;
+  /** Confirmados de um intervalo de datas que ainda não tiveram o lembrete tratado. */
+  awaitingReminder(fromDate: string, toDate: string): Promise<Booking[]>;
+  /** Marca o lembrete como tratado; `null` = outro processo chegou antes. */
+  claimReminder(id: string, now: Date): Promise<Booking | null>;
   /** Reserva o direito de enviar: dois processos nunca enviam a mesma confirmação ao mesmo tempo. */
   claimSend(id: string, now: Date): Promise<Booking | null>;
 }

@@ -32,6 +32,7 @@ export const washBookings = pgTable(
     sendAttempts: integer("send_attempts").notNull().default(0),
     lastSendAt: timestamp("last_send_at", { withTimezone: true }),
     lastSendError: text("last_send_error"),
+    reminderAt: timestamp("reminder_at", { withTimezone: true }),
     /** `wamid` do pedido: a mesma mensagem nunca cria dois agendamentos. */
     requestMessageId: text("request_message_id").unique(),
     source: source(),
