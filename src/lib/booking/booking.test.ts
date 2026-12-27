@@ -56,6 +56,7 @@ describe("vagas", () => {
     const ext = (plate: string | null, ...phones: string[]): ExternalUse => ({ date: d, time: "09:00", plate, phones });
     expect(mergeUse(ours, [ext("abc-1d23"), ext(null, "(48) 99999-0000"), ext("XYZ9Z99")])).toHaveLength(2);
     expect(mergeUse(ours, [ext("XYZ9Z99")], { vehicle: "Hatch XYZ9Z99", phoneE164: null })).toHaveLength(1);
+    expect(mergeUse(ours, [ext("XYZ9Z99"), ext("XYZ-9Z99"), ext(null), ext(null)])).toHaveLength(4);
     expect(["07:30", "08:30", "12:15", "17:45", "19:00"].map(toSlotTime)).toEqual(["08:00", "08:00", "13:00", "17:00", "17:00"]);
   });
   it("lembrete na véspera, ou às 8h do dia para quem marcou em cima", () => {

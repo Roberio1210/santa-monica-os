@@ -58,13 +58,66 @@ export function parseAgenda(raw: unknown, date: string): JumpParkAppointment[] |
   });
 }
 
-export async function fetchJumpParkAgenda(date: string): Promise<JumpParkAgenda> {
+async function load(read: () => Promise<JumpParkAppointment[] | null>): Promise<JumpParkAgenda> {
   if (!isJumpParkConfigured()) return { ok: false, reason: "nao_configurado" };
   try {
-    const appointments = parseAgenda(await jumpParkClient.request<unknown>("/event_scheduling/calendar/list", { startDateTime: date, endDateTime: date }), date);
+    const appointments = await read();
     return appointments ? { ok: true, appointments } : { ok: false, reason: "indisponivel" };
   } catch (error) {
     const denied = error instanceof JumpParkRequestError && [400, 401, 403].includes(error.status);
     return { ok: false, reason: denied ? "sem_permissao" : "indisponivel" };
   }
+}
+
+export function fetchJumpParkAgenda(date: string): Promise<JumpParkAgenda> {
+  return load(async () => parseAgenda(await jumpParkClient.request<unknown>("/event_scheduling/calendar/list", { startDateTime: date, endDateTime: date }), date));
+}
+
+interface RawOrder {
+  serviceOrderId?: string | number;
+  entryDateTime?: string;
+  plate?: string | null;
+  vehicleModel?: string | null;
+  vehicleColor?: string | null;
+  clientName?: string | null;
+  operationSituationName?: string | null;
+  services?: Array<{ description?: string | null }> | null;
+}
+
+/** Só ordens com serviço: carro que veio apenas estacionar não ocupa vaga da estética. */
+export function parseArrivals(raw: unknown, date: string): JumpParkAppointment[] | null {
+  const list = (raw as { data?: { content?: unknown } } | null)?.data?.content;
+  if (!Array.isArray(list)) return null;
+  return (list as RawOrder[]).flatMap((o) => {
+    const entry = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(o.entryDateTime ?? "");
+    if (!entry || entry[1] !== date || !o.services?.length) return [];
+    return [
+      {
+        id: String(o.serviceOrderId),
+        date,
+        time: entry[2],
+        customerName: o.clientName ?? null,
+        phones: [],
+        plate: o.plate ?? null,
+        vehicle: [o.vehicleModel, o.vehicleColor].filter(Boolean).join(" ") || null,
+        services: o.services.flatMap((s) => (s.description ? [s.description] : [])),
+        situation: o.operationSituationName ?? null,
+      },
+    ];
+  });
+}
+
+/** `operationSituation` da API: canceladas (3) ficam de fora. */
+const IN_YARD = "1";
+const LEFT = "2";
+
+/** Carros que deram entrada para lavação no dia: os que ainda estão no pátio e os que já saíram. */
+export function fetchJumpParkArrivals(date: string): Promise<JumpParkAgenda> {
+  return load(async () => {
+    const lists = await Promise.all(
+      [IN_YARD, LEFT].map(async (operationSituation) => parseArrivals(await jumpParkClient.request<unknown>("/serviceorders/export/json", { startDate: date, endDate: date, operationSituation }), date)),
+    );
+    if (lists.some((l) => l === null)) return null;
+    return [...new Map(lists.flatMap((l) => l ?? []).map((o) => [o.id, o])).values()].sort((a, b) => a.time.localeCompare(b.time));
+  });
 }

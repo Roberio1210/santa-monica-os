@@ -1,6 +1,6 @@
 import "server-only";
 import { getDb } from "@/db/client";
-import { fetchJumpParkAgenda } from "@/lib/integrations/jumppark/scheduling";
+import { fetchJumpParkAgenda, fetchJumpParkArrivals, type JumpParkAgenda, type JumpParkAppointment } from "@/lib/integrations/jumppark/scheduling";
 import { saoPauloDateISO } from "@/lib/utils/timezone";
 import { loadWhatsappCloudApiConfig } from "@/lib/integrations/whatsapp/config";
 import { sendWhatsAppPdf, sendWhatsAppPdfTemplate } from "@/lib/integrations/whatsapp/sendDocument";
@@ -21,10 +21,21 @@ export function getBookingStore(): BookingStore | null {
   return db ? createPostgresBookingStore(db) : null;
 }
 
-export async function jumpParkUse(date: string): Promise<ExternalUse[]> {
-  const agenda = await fetchJumpParkAgenda(date);
-  return agenda.ok ? agenda.appointments.map((a) => ({ date: a.date, time: toSlotTime(a.time), plate: a.plate, phones: a.phones })) : [];
+export interface JumpParkDay {
+  agenda: JumpParkAgenda;
+  /** Só existe para hoje: antes do dia ninguém deu entrada. */
+  arrivals: JumpParkAgenda | null;
+  use: ExternalUse[];
 }
+
+const toUse = (a: JumpParkAppointment): ExternalUse => ({ date: a.date, time: toSlotTime(a.time), plate: a.plate, phones: a.phones });
+
+export async function loadJumpParkDay(date: string): Promise<JumpParkDay> {
+  const [agenda, arrivals] = await Promise.all([fetchJumpParkAgenda(date), date === saoPauloDateISO() ? fetchJumpParkArrivals(date) : null]);
+  return { agenda, arrivals, use: [agenda, arrivals].flatMap((r) => (r?.ok ? r.appointments.map(toUse) : [])) };
+}
+
+export const jumpParkUse = async (date: string): Promise<ExternalUse[]> => (await loadJumpParkDay(date)).use;
 
 /** `null` sem banco. O número é conferido de novo aqui, em todo envio, venha de onde vier. */
 export function getBookingDeps(): BookingDeps | null {

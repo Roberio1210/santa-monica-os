@@ -34,7 +34,7 @@ export interface SlotUse {
   time: string;
 }
 
-/** Vaga ocupada na agenda do JumpPark. Placa e telefone servem para não contar o mesmo carro duas vezes. */
+/** Vaga ocupada no JumpPark: marcada na agenda de lá ou por carro que deu entrada no dia. Placa e telefone servem para não contar o mesmo carro duas vezes. */
 export interface ExternalUse extends SlotUse {
   plate: string | null;
   phones: string[];
@@ -75,7 +75,16 @@ export function mergeUse<T extends SlotUse & { vehicle: string; phoneE164: strin
   const known = [...ours, ...(self ? [self] : [])];
   const isOurs = (e: ExternalUse) =>
     known.some((b) => (e.plate && plateKey(b.vehicle).includes(plateKey(e.plate))) || (b.phoneE164 && e.phones.some((p) => phoneKey(p) === phoneKey(b.phoneE164!))));
-  return [...ours, ...external.filter((e) => !isOurs(e))];
+  const plates = new Set<string>();
+  const others = external.filter((e) => {
+    if (isOurs(e)) return false;
+    // Carro marcado na agenda do JumpPark que já deu entrada aparece nas duas listas de lá.
+    const key = e.plate ? plateKey(e.plate) : "";
+    if (key && plates.has(key)) return false;
+    plates.add(key);
+    return true;
+  });
+  return [...ours, ...others];
 }
 
 function periodLimit(period: Period, day: SlotUse[], time: string): number {
