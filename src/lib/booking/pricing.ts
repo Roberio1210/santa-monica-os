@@ -25,7 +25,7 @@ const PRICES: Record<string, Price> = {
   "Glaco / cristalização: para-brisa": all(100),
   "Glaco / cristalização: carro todo": all(300),
   "Polimento comercial": all(600),
-  "Polimento técnico": all(900),
+  "Polimento técnico": all(1000),
   "Vitrificação 1 ano (sob consulta)": all(1199),
   "Vitrificação 2 anos (sob consulta)": all(1599),
   "Vitrificação 4 anos (sob consulta)": all(2199),
